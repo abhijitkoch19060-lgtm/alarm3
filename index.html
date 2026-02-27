@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>HUD STEP-ALARM</title>
+    <style>
+        :root {
+            --neon-blue: #00f3ff;
+            --neon-red: #ff003c;
+            --bg-dark: #050505;
+            --panel-bg: rgba(20, 20, 20, 0.8);
+        }
+
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            background-color: var(--bg-dark);
+            color: var(--neon-blue);
+            font-family: 'Courier New', Courier, monospace;
+            margin: 0;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: space-between;
+            overflow: hidden;
+            padding: 40px 20px;
+        }
+
+        /* HUD scanline effect */
+        body::before {
+            content: " ";
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), 
+                        linear-gradient(90deg, rgba(255, 0, 0, 0.06), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.06));
+            background-size: 100% 2px, 3px 100%;
+            z-index: 10;
+            pointer-events: none;
+        }
+
+        .header { text-align: center; z-index: 5; }
+        
+        .clock {
+            font-size: 5rem;
+            font-weight: 900;
+            text-shadow: 0 0 20px var(--neon-blue);
+            letter-spacing: -2px;
+        }
+
+        .status-bar {
+            font-size: 0.9rem;
+            text-transform: uppercase;
+            border: 1px solid var(--neon-blue);
+            padding: 5px 15px;
+            margin-top: 10px;
+        }
+
+        .main-ui {
+            width: 100%;
+            background: var(--panel-bg);
+            border: 2px solid var(--neon-blue);
+            border-radius: 15px;
+            padding: 30px;
+            box-shadow: inset 0 0 15px rgba(0, 243, 255, 0.2);
+            z-index: 5;
+        }
+
+        label { display: block; margin-bottom: 10px; font-size: 0.8rem; opacity: 0.8; }
+
+        input[type="time"] {
+            width: 100%;
+            background: transparent;
+            border: 1px solid var(--neon-blue);
+            color: var(--neon-blue);
+            font-size: 3rem;
+            text-align: center;
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            outline: none;
+        }
+
+        .btn {
+            width: 100%;
+            padding: 25px;
+            font-size: 1.2rem;
+            font-weight: bold;
+            text-transform: uppercase;
+            background: var(--neon-blue);
+            color: black;
+            border: none;
+            border-radius: 10px;
+            box-shadow: 0 0 20px var(--neon-blue);
+            cursor: pointer;
+            transition: 0.3s;
+        }
+
+        /* ALARM ACTIVE OVERLAY */
+        #alarmOverlay {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: var(--bg-dark);
+            z-index: 100;
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            animation: alarmFlash 0.5s infinite alternate;
+        }
+
+        @keyframes alarmFlash {
+            from { background: #400; }
+            to { background: #000; }
+        }
+
+        .step-circle {
+            width: 250px;
+            height: 250px;
+            border: 10px solid var(--neon-red);
+            border-radius: 50%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 0 40px var(--neon-red);
+            margin: 30px 0;
+        }
+
+        .count { font-size: 6rem; font-weight: bold; color: white; }
+        .warning-text { color: var(--neon-red); font-size: 1.5rem; font-weight: bold; animation: shake 0.2s infinite; }
+
+        @keyframes shake {
+            0% { transform: translate(1px, 1px); }
+            50% { transform: translate(-2px, -1px); }
+            100% { transform: translate(1px, 1px); }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <div class="clock" id="liveClock">00:00</div>
+        <div class="status-bar" id="status">System Standby</div>
+    </div>
+
+    <div class="main-ui">
+        <label>TARGET WAKE TIME</label>
+        <input type="time" id="alarmTime" value="07:00">
+        <button class="btn" id="startBtn">Initialize Protocol</button>
+    </div>
+
+    <div id="alarmOverlay">
+        <div class="warning-text">WAKE UP COMMAND ACTIVE</div>
+        <div class="step-circle">
+            <span style="font-size: 1rem;">STEPS</span>
+            <div class="count" id="stepDisplay">0</div>
+            <span style="font-size: 1rem;">/ 20</span>
+        </div>
+        <p style="color: white; opacity: 0.7;">MOVEMENT REQUIRED TO DEACTIVATE</p>
+    </div>
+
+    <audio id="alarmSound" loop>
+        <source src="https://nx6842.github.io/Violent_Siren.mp3" type="audio/mpeg">
+        <source src="https://actions.google.com/sounds/v1/alarms/industrial_alarm_loop.ogg" type="audio/ogg">
+    </audio>
+
+    <script>
+        let alarmTime = null;
+        let isAlarmRinging = false;
+        let steps = 0;
+        let isStepReset = true;
+        let vibrationInterval;
+
+        const liveClock = document.getElementById('liveClock');
+        const alarmOverlay = document.getElementById('alarmOverlay');
+        const stepDisplay = document.getElementById('stepDisplay');
+        const alarmSound = document.getElementById('alarmSound');
+        const statusText = document.getElementById('status');
+
+        // Clock Update
+        setInterval(() => {
+            const now = new Date();
+            const h = String(now.getHours()).padStart(2, '0');
+            const m = String(now.getMinutes()).padStart(2, '0');
+            const s = String(now.getSeconds()).padStart(2, '0');
+            liveClock.innerText = `${h}:${m}`;
+
+            const currentHM = `${h}:${m}`;
+            if (alarmTime === currentHM && !isAlarmRinging) {
+                triggerAlarm();
+            }
+        }, 1000);
+
+        // Interaction Logic
+        document.getElementById('startBtn').addEventListener('click', async () => {
+            alarmTime = document.getElementById('alarmTime').value;
+            if (!alarmTime) return;
+
+            // Handle Motion Permissions (iOS requirement)
+            if (typeof DeviceMotionEvent.requestPermission === 'function') {
+                const permission = await DeviceMotionEvent.requestPermission();
+                if (permission !== 'granted') return alert("Motion access denied.");
+            }
+            
+            startMotionTracking();
+
+            // Unlock Audio context
+            alarmSound.play().then(() => {
+                alarmSound.pause();
+                alarmSound.currentTime = 0;
+            });
+
+            statusText.innerText = `ALARM ARMED: ${alarmTime}`;
+            statusText.style.borderColor = "#39ff14";
+            statusText.style.color = "#39ff14";
+            
+            // Subtle vibration to confirm set
+            if(navigator.vibrate) navigator.vibrate(200);
+        });
+
+        function triggerAlarm() {
+            isAlarmRinging = true;
+            steps = 0;
+            stepDisplay.innerText = steps;
+            alarmOverlay.style.display = 'flex';
+            alarmSound.volume = 1.0;
+            alarmSound.play();
+
+            // Violent Vibration Pattern
+            if (navigator.vibrate) {
+                vibrationInterval = setInterval(() => {
+                    navigator.vibrate([500, 200, 500, 200, 800]);
+                }, 1000);
+            }
+        }
+
+        function startMotionTracking() {
+            window.addEventListener('devicemotion', (event) => {
+                if (!isAlarmRinging) return;
+
+                const acc = event.accelerationIncludingGravity;
+                if (!acc) return;
+
+                const magnitude = Math.sqrt(acc.x**2 + acc.y**2 + acc.z**2);
+                
+                // Sensitivity threshold (13 is quite firm)
+                if (magnitude > 13 && isStepReset) {
+                    steps++;
+                    stepDisplay.innerText = steps;
+                    isStepReset = false;
+
+                    // Brief vibration feedback for a detected step
+                    if(navigator.vibrate) navigator.vibrate(50);
+
+                    if (steps >= 20) {
+                        stopAlarm();
+                    }
+                }
+
+                if (magnitude < 11) {
+                    isStepReset = true;
+                }
+            });
+        }
+
+        function stopAlarm() {
+            isAlarmRinging = false;
+            alarmOverlay.style.display = 'none';
+            alarmSound.pause();
+            alarmTime = null;
+            clearInterval(vibrationInterval);
+            if(navigator.vibrate) navigator.vibrate(0);
+            
+            statusText.innerText = "PROTOCOL COMPLETE";
+            statusText.style.borderColor = var(--neon-blue);
+            statusText.style.color = var(--neon-blue);
+        }
+    </script>
+</body>
+</html>
